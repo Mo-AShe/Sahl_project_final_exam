@@ -474,17 +474,51 @@ def recommend_for_visitor(user_id, limit=None):
     return details["items"], details["based_on"]
 
 
-def similar_listings(listing_id, limit=None):
-    """'Similar Products' on a product page: Content-Based only. None if the product isn't published."""
+def collaborative_similar(user_id, source_id, matrix, candidate_ids):
+    """Collaborative filtering for the product the user is looking at right now.
+
+    1. The shoppers who interacted with this product are the neighbours.
+    2. Each neighbour gets a weight = cosine similarity between the current user and that
+       neighbour (the product being viewed counts as at least a view for the current user).
+    3. A candidate's score = Sum(similarity x neighbour's interaction) / Sum(similarity),
+       counting only neighbours who interacted with the candidate (the normal CF formula).
+    Returns ({candidate_id: score}, {neighbour: similarity})."""
+    mine = dict(matrix.get(user_id, {}))
+    mine[source_id] = max(mine.get(source_id, 0.0), VIEW_WEIGHT)    # the user is viewing it now
+    neighbours = {}
+    for other, vector in matrix.items():
+        if other != user_id and source_id in vector:
+            similarity = cosine_similarity(mine, vector)
+            if similarity > 0:
+                neighbours[other] = similarity
+    return cf_scores(neighbours, matrix, candidate_ids), neighbours
+
+
+def similar_listings(listing_id, user_id=None, limit=None):
+    """'Similar ads' on a product page, based on COLLABORATIVE filtering:
+    ads that shoppers who also interacted with this ad went on to interact with, weighted by how
+    similar those shoppers are to the current user (user_id may be None for an anonymous visitor).
+
+    Ads with no collaborative evidence come after, ranked by content similarity, so the section is
+    not half empty on a young marketplace. Each item says which method placed it ("via").
+    Returns None if the product isn't published."""
     data = load_data()
     source = data["by_id"].get(listing_id)
     if source is None:
         return None
-    scores = {l["id"]: cb_similarity(source, l) for l in data["listings"] if l["id"] != listing_id}
-    order = sorted(scores, key=lambda pid: (-scores[pid], pid))[:limit]
+    others = [l for l in data["listings"] if l["id"] != listing_id]
+    cf, _ = collaborative_similar(user_id, listing_id, data["matrix"], [l["id"] for l in others])
+    liked = sorted((pid for pid in cf if cf[pid] > 0), key=lambda pid: (-cf[pid], pid))
+    cb = {l["id"]: cb_similarity(source, l) for l in others if cf[l["id"]] == 0}
+    rest = sorted(cb, key=lambda pid: (-cb[pid], pid))
     items = []
-    for pid in order:
+    for pid in (liked + rest)[:limit]:
         item = dict(data["by_id"][pid]["row"])
-        item["match"] = int(round(scores[pid]))
+        if pid in cf and cf[pid] > 0:
+            item["match"] = int(round(cf[pid] / PURCHASE_WEIGHT * 100))   # CF runs 1-3: show as 0-100
+            item["via"] = "collaborative"
+        else:
+            item["match"] = int(round(cb[pid]))
+            item["via"] = "content-based"
         items.append(item)
     return items

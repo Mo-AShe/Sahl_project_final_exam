@@ -70,11 +70,14 @@ def record_recommendation_event():
 
 @recommendations_bp.route("/api/listings/<int:listing_id>/similar", methods=["GET"])
 def similar_listings(listing_id):
-    """Similar Products (Content-Based Filtering only)."""
-    items = recommender.similar_listings(listing_id)
+    """Similar ads, based on collaborative filtering around the product the shopper is viewing.
+    Optional ?visitor_id=...; without it the visitor is treated as anonymous."""
+    visitor, _ = request_actor(request.args.get("visitor_id"))
+    items = recommender.similar_listings(listing_id, visitor or None)
     if items is None:
         return error("Listing not found", 404)
-    return jsonify({"success": True, "listings": items})
+    method = "collaborative" if any(i["via"] == "collaborative" for i in items) else "content-based"
+    return jsonify({"success": True, "listings": items, "method": method})
 
 
 @recommendations_bp.route("/api/recommendations", methods=["GET"])

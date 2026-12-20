@@ -1147,7 +1147,7 @@ async function loadSimilar(id) {
     if (!wrap || !box) return;
     wrap.classList.add('hidden');
     try {
-        const res = await fetch(`${API_BASE_URL}/listings/${id}/similar`);
+        const res = await fetch(`${API_BASE_URL}/listings/${id}/similar?visitor_id=${encodeURIComponent(getVisitorId())}`, { headers: authHeaders() });
         if (!res.ok) return;
         const items = ((await res.json()).listings || []).map(normalizeListing).slice(0, 3);
         if (!items.length || currentSelectedListingForBuy?.id !== id) return;
@@ -1374,7 +1374,7 @@ async function loadListingSimilar(id) {
     if (!wrap || !grid) return;
     let items = [];
     try {
-        const res = await fetch(`${API_BASE_URL}/listings/${id}/similar`);
+        const res = await fetch(`${API_BASE_URL}/listings/${id}/similar?visitor_id=${encodeURIComponent(getVisitorId())}`, { headers: authHeaders() });
         if (res.ok) items = ((await res.json()).listings || []).map(normalizeListing);
     } catch (e) {}
     if (!items.length) {

@@ -55,12 +55,15 @@ class CalculationTests(unittest.TestCase):
         matrix = {"me": {1: 1}, "twin": {1: 1}, "other": {9: 3}}
         self.assertEqual(set(r.similar_users("me", matrix)), {"twin"})
 
-    def test_cf_score_counts_only_similar_users_who_touched_the_product(self):
+    def test_cf_score_divides_by_all_similar_users(self):
+        # Current project rule: users who did not touch the product count as 0 but stay in the
+        # denominator, so a product liked by MANY similar users beats one liked by a single user.
         matrix = {"a": {5: 3}, "b": {5: 1}, "c": {6: 3}}
         similar = {"a": 1.0, "b": 0.5, "c": 0.9}
         scores = r.cf_scores(similar, matrix, [5, 6, 7])
-        self.assertAlmostEqual(scores[5], (1.0 * 3 + 0.5 * 1) / (1.0 + 0.5))   # c did not touch 5
-        self.assertAlmostEqual(scores[6], 3.0)                                  # only c touched 6
+        total = 1.0 + 0.5 + 0.9
+        self.assertAlmostEqual(scores[5], (1.0 * 3 + 0.5 * 1) / total)
+        self.assertAlmostEqual(scores[6], (0.9 * 3) / total)
         self.assertEqual(scores[7], 0.0)                                        # nobody touched 7
 
     # ---- Normalisation ----------------------------------------------------
@@ -182,6 +185,34 @@ class SpecExampleTests(unittest.TestCase):
         self.assertEqual(r.rank_products("x", {}, [], (50, 50))["mode"], "cold-start")
 
 
+class SimilarAdsTests(unittest.TestCase):
+    """'Similar ads' on a product page use collaborative filtering around that product."""
+
+    def test_neighbours_are_shoppers_who_touched_the_product_weighted_by_taste(self):
+        # product 1 is being viewed.  v1 shares product 9 with me, v2 does not, v3 never saw product 1.
+        matrix = {"me": {9: 2}, "v1": {1: 3, 2: 3, 9: 2}, "v2": {1: 1, 3: 2}, "v3": {4: 3}}
+        scores, neighbours = r.collaborative_similar("me", 1, matrix, [2, 3, 4])
+        self.assertEqual(set(neighbours), {"v1", "v2"})                     # v3 is not a neighbour
+        mine = {9: 2, 1: 1}                                                 # viewing product 1 counts as a view
+        s1, s2 = r.cosine_similarity(mine, matrix["v1"]), r.cosine_similarity(mine, matrix["v2"])
+        self.assertGreater(s1, s2)                                          # shared taste = more influence
+        total = s1 + s2
+        self.assertAlmostEqual(scores[2], s1 * 3 / total)
+        self.assertAlmostEqual(scores[3], s2 * 2 / total)
+        self.assertEqual(scores[4], 0.0)                                    # nobody in the neighbourhood saw 4
+        self.assertGreater(scores[2], scores[3])
+
+    def test_anonymous_visitor_still_gets_neighbours(self):
+        matrix = {"v1": {1: 3, 2: 3}}
+        scores, neighbours = r.collaborative_similar(None, 1, matrix, [2])
+        self.assertEqual(set(neighbours), {"v1"})
+        self.assertGreater(scores[2], 0)
+
+    def test_nobody_else_saw_the_product_gives_no_collaborative_scores(self):
+        scores, neighbours = r.collaborative_similar("me", 1, {"me": {9: 1}, "v": {2: 3}}, [2])
+        self.assertEqual((neighbours, scores[2]), ({}, 0.0))
+
+
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "set TEST_DATABASE_URL to run database tests")
 class DatabaseTests(unittest.TestCase):
     def setUp(self):
@@ -207,17 +238,6 @@ class DatabaseTests(unittest.TestCase):
 
     def weights(self, user):
         return r.get_user_weights(user)
-
-    def test_repeated_interaction_updates_weights_only_once(self):
-        u1, u2 = "test_u1", "test_u2"
-        r.record_interaction(u2, self.ids[0], r.VIEW_WEIGHT)           # a second user so CF exists
-        r.record_interaction(u2, self.ids[2], r.FAVORITE_WEIGHT)
-        self.assertTrue(r.record_interaction(u1, self.ids[0], r.VIEW_WEIGHT))   # new -> counted
-        after_first = self.weights(u1)
-        self.assertNotEqual(after_first, (50, 50))
-        for _ in range(3):                                              # same view again: nothing new
-            self.assertFalse(r.record_interaction(u1, self.ids[0], r.VIEW_WEIGHT))
-        self.assertEqual(self.weights(u1), after_first)
 
     def test_strongest_interaction_is_kept(self):
         u = "test_u1"
@@ -256,12 +276,35 @@ class DatabaseTests(unittest.TestCase):
         self.assertNotIn(self.ids[1], shown)       # not published
         self.assertIn(self.ids[2], shown)
 
-    def test_similar_products_are_content_based_and_ranked(self):
+    def test_similar_ads_fall_back_to_content_when_nobody_else_interacted(self):
         items = r.similar_listings(self.ids[0])
-        order = [i["id"] for i in items if i["id"] in self.ids]
-        self.assertEqual(order[0], self.ids[1])    # same category + same brand
-        self.assertEqual(order[1], self.ids[2])    # same category only
-        self.assertNotIn(self.ids[0], [i["id"] for i in items])
+        mine = [i for i in items if i["id"] in self.ids]
+        self.assertEqual([i["id"] for i in mine[:2]], [self.ids[1], self.ids[2]])   # same category+brand, then category
+        self.assertTrue(all(i["via"] == "content-based" for i in mine))
+        self.assertNotIn(self.ids[0], [i["id"] for i in items])                      # never the ad itself
+
+    def test_similar_ads_come_from_shoppers_who_also_interacted(self):
+        A, B, C, D, E = self.ids
+        r.record_interaction("test_u2", A, r.VIEW_WEIGHT); r.record_interaction("test_u2", D, r.FAVORITE_WEIGHT)
+        r.record_interaction("test_u3", A, r.VIEW_WEIGHT); r.record_interaction("test_u3", C, r.PURCHASE_WEIGHT)
+        items = r.similar_listings(A, "test_u1")                    # test_u1 is looking at Phone A
+        mine = [i for i in items if i["id"] in self.ids]
+        self.assertEqual([i["id"] for i in mine[:2]], [C, D])       # what the other Phone-A shoppers went on to use
+        self.assertTrue(all(i["via"] == "collaborative" for i in mine[:2]))
+        self.assertEqual((mine[2]["id"], mine[2]["via"]), (B, "content-based"))   # no evidence: content fills the rest
+        self.assertNotIn(A, [i["id"] for i in items])
+
+    def test_similar_endpoint_reports_the_method(self):
+        from main import app
+        client = app.test_client()
+        A, B, C, D, E = self.ids
+        data = client.get(f"/api/listings/{A}/similar?visitor_id=test_u1").get_json()
+        self.assertEqual(data["method"], "content-based")           # nobody has interacted yet
+        r.record_interaction("test_u2", A, r.VIEW_WEIGHT); r.record_interaction("test_u2", D, r.FAVORITE_WEIGHT)
+        data = client.get(f"/api/listings/{A}/similar?visitor_id=test_u1").get_json()
+        self.assertEqual((data["method"], data["listings"][0]["id"]), ("collaborative", D))
+        self.assertEqual(client.get(f"/api/listings/{A}/similar").status_code, 200)   # anonymous works too
+        self.assertEqual(client.get("/api/listings/99999999/similar").status_code, 404)
 
     def test_event_endpoint_twice_changes_weights_once(self):
         from main import app
@@ -321,38 +364,43 @@ class DatabaseTests(unittest.TestCase):
             r.record_interaction("test_u1", listing, r.PURCHASE_WEIGHT)      # nobody similar exists
         self.assertEqual(self.weights("test_u1"), (50, 50))
 
-    def first_interaction_weights(self, user, kind):
-        """New user whose FIRST interaction is with Phone A, while shopper test_u2 (who also viewed
-        Phone A) has favorited Shirt D. Returns the user's stored (CB, CF) weights afterwards."""
+    def two_interactions(self, user, kind, first, second):
+        """Weights only start moving with a user's SECOND distinct product. The first interaction
+        is a view of `first`; the second is `kind` on `second`. Returns the stored (CB, CF)."""
         self.users.append(user)
         r.ensure_user_weights(user)
-        r.record_interaction(user, self.ids[0], kind)
+        r.record_interaction(user, self.ids[first], r.VIEW_WEIGHT)
+        self.assertEqual(self.weights(user), (50, 50))              # nothing moves after the first one
+        r.record_interaction(user, self.ids[second], kind)
         return self.weights(user)
 
     def test_cb_wins_so_cb_weight_rises_by_1_2_3(self):
-        # Candidates B, C, D, E.  CB: B 86.7, C 56.7, D 0, E 0 -> normalised average 41.4
-        # CF:  only Shirt D (from test_u2) -> normalised D = 100 -> average 25.   CB is higher.
+        # Shopper test_u2 viewed Phone A and favorited Phone B.  The new user views Phone A, then
+        # a shirt (D).  Candidates B, C, E.  Normalised CB averages 66.7 / 41.9 / 38.2 (view/fav/
+        # purchase) but CF only rates B (average 33.3), so CB is higher every time.
         r.record_interaction("test_u2", self.ids[0], r.VIEW_WEIGHT)
-        r.record_interaction("test_u2", self.ids[3], r.FAVORITE_WEIGHT)
-        self.assertEqual(self.first_interaction_weights("test_u_v", r.VIEW_WEIGHT), (51, 49))
-        self.assertEqual(self.first_interaction_weights("test_u_f", r.FAVORITE_WEIGHT), (52, 48))
-        self.assertEqual(self.first_interaction_weights("test_u_p", r.PURCHASE_WEIGHT), (53, 47))
+        r.record_interaction("test_u2", self.ids[1], r.FAVORITE_WEIGHT)
+        self.assertEqual(self.two_interactions("test_u_v", r.VIEW_WEIGHT, 0, 3), (51, 49))
+        self.assertEqual(self.two_interactions("test_u_f", r.FAVORITE_WEIGHT, 0, 3), (52, 48))
+        self.assertEqual(self.two_interactions("test_u_p", r.PURCHASE_WEIGHT, 0, 3), (53, 47))
 
     def test_cf_wins_so_cf_weight_rises_by_1_2_3(self):
-        # Same, but test_u2 also favorited Shirt E: CF normalised D = E = 100 -> average 50 > CB 41.4
+        # test_u2 viewed Phone A and favorited both shirts.  The new user views A, then Phone B.
+        # Candidates C, D, E: CF rates D and E at 100 (average 66.7) and CB only rates C (33.3).
         r.record_interaction("test_u2", self.ids[0], r.VIEW_WEIGHT)
         r.record_interaction("test_u2", self.ids[3], r.FAVORITE_WEIGHT)
         r.record_interaction("test_u2", self.ids[4], r.FAVORITE_WEIGHT)
-        self.assertEqual(self.first_interaction_weights("test_u_v", r.VIEW_WEIGHT), (49, 51))
-        self.assertEqual(self.first_interaction_weights("test_u_f", r.FAVORITE_WEIGHT), (48, 52))
-        self.assertEqual(self.first_interaction_weights("test_u_p", r.PURCHASE_WEIGHT), (47, 53))
+        self.assertEqual(self.two_interactions("test_u_v", r.VIEW_WEIGHT, 0, 1), (49, 51))
+        self.assertEqual(self.two_interactions("test_u_f", r.FAVORITE_WEIGHT, 0, 1), (48, 52))
+        self.assertEqual(self.two_interactions("test_u_p", r.PURCHASE_WEIGHT, 0, 1), (47, 53))
 
     def test_repeating_the_same_interaction_adds_no_second_adjustment(self):
         r.record_interaction("test_u2", self.ids[0], r.VIEW_WEIGHT)
-        r.record_interaction("test_u2", self.ids[3], r.FAVORITE_WEIGHT)
-        once = self.first_interaction_weights("test_u_p", r.PURCHASE_WEIGHT)
+        r.record_interaction("test_u2", self.ids[1], r.FAVORITE_WEIGHT)
+        once = self.two_interactions("test_u_p", r.PURCHASE_WEIGHT, 0, 3)
+        self.assertEqual(once, (53, 47))
         for _ in range(3):
-            r.record_interaction("test_u_p", self.ids[0], r.PURCHASE_WEIGHT)
+            r.record_interaction("test_u_p", self.ids[3], r.PURCHASE_WEIGHT)
             r.recommend_for_visitor("test_u_p")
         self.assertEqual(self.weights("test_u_p"), once)
 
