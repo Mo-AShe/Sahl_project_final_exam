@@ -1410,7 +1410,6 @@ function createListingCardHTML(item) {
                     </div>
                     <h3 class="font-bold text-slate-900 text-sm line-clamp-2 leading-snug group-hover:text-sahl-600 transition-colors">${esc(item.title)}</h3>
                     <p class="text-xs text-slate-500"><i class="fa-solid fa-store text-sahl-600 mr-1"></i>${esc(item.station)}</p>
-                    ${item.match != null ? `<p class="text-[11px] font-bold text-sahl-700"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>${Number(item.match)}% match</p>` : ''}
                 </div>
             </div>
             <div class="p-4 pt-0 border-t border-slate-100 mt-2 flex items-center justify-between">
