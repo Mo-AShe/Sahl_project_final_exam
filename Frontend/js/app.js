@@ -67,7 +67,9 @@ function normalizeStation(s) {
 function normalizeParcel(p) {
     if (!p) return null;
     const steps = (p.history || []).map(h => ({ time: h.time, title: h.step, desc: `${p.origin} → ${p.destination}`, done: true }));
-    steps.push({ time: p.estimatedDelivery ? `ETA ${p.estimatedDelivery}` : 'Pending', title: `Heading to ${p.destination}`, desc: p.status, done: false });
+    if (!/^(Completed|Cancelled|Ready for pickup)/.test(p.status || '')) {
+        steps.push({ time: p.estimatedDelivery ? `ETA ${p.estimatedDelivery}` : 'Pending', title: `Heading to ${p.destination}`, desc: p.status, done: false });
+    }
     return { item: p.item, price: p.price || 'Held in escrow', status: p.status, steps };
 }
 
@@ -108,14 +110,14 @@ function updateUserUI() {
     if (logoutButton) logoutButton.classList.toggle('hidden', !signedIn);
     const mobileLogoutButton = document.getElementById('mobile-logout-button');
     if (mobileLogoutButton) mobileLogoutButton.classList.toggle('hidden', !signedIn);
-    const ids = ['nav-home', 'nav-favorites', 'nav-my-products', 'nav-subscriptions', 'nav-post-ad'];
+    const ids = ['nav-home', 'nav-favorites', 'nav-my-products', 'nav-my-orders', 'nav-subscriptions', 'nav-post-ad'];
     ids.forEach(id => {
         const element = document.getElementById(id);
         if (!element) return;
         element.classList.toggle('hidden', !signedIn);
     });
 
-    ['mobile-nav-home', 'mobile-nav-favorites', 'mobile-nav-my-products', 'mobile-nav-subscriptions', 'mobile-nav-post-ad'].forEach(id => {
+    ['mobile-nav-home', 'mobile-nav-favorites', 'mobile-nav-my-products', 'mobile-nav-my-orders', 'mobile-nav-subscriptions', 'mobile-nav-post-ad'].forEach(id => {
         const element = document.getElementById(id);
         if (element) element.classList.toggle('hidden', !signedIn);
     });
@@ -164,6 +166,7 @@ window.addEventListener('DOMContentLoaded', () => {
     fetchCategories();
     renderRecommended(); // starts straight away, in parallel with the listings request
     fetchListings();
+    fillGovernorateSelects();
     fetchStations();
     loadFavorites();
 });
@@ -233,6 +236,7 @@ function navigateTo(viewId) {
 
     if (viewId === 'favorites') renderFavoritesPage();
     if (viewId === 'my-products') loadMyProducts();
+    if (viewId === 'my-orders') loadMyOrders();
     if (viewId === 'subscriptions') loadSubscriptions();
     if (viewId === 'browse') {
         refreshBrowseRecommendations();
@@ -1599,7 +1603,34 @@ async function performTrackingSearch() {
     showToast(`Tracking loaded for parcel ${code}`, 'success');
 }
 
-// BUY & ESCROW MODAL LOGIC
+// GOVERNORATES: Egypt has 27. Every dropdown is filled from this one list.
+const GOVERNORATES = [
+    ['Cairo', 'القاهرة'], ['Giza', 'الجيزة'], ['Alexandria', 'الإسكندرية'], ['Qalyubia', 'القليوبية'],
+    ['Port Said', 'بورسعيد'], ['Suez', 'السويس'], ['Dakahlia', 'الدقهلية'], ['Sharqia', 'الشرقية'],
+    ['Gharbia', 'الغربية'], ['Monufia', 'المنوفية'], ['Beheira', 'البحيرة'], ['Kafr El Sheikh', 'كفر الشيخ'],
+    ['Damietta', 'دمياط'], ['Ismailia', 'الإسماعيلية'], ['Faiyum', 'الفيوم'], ['Beni Suef', 'بني سويف'],
+    ['Minya', 'المنيا'], ['Assiut', 'أسيوط'], ['Sohag', 'سوهاج'], ['Qena', 'قنا'],
+    ['Luxor', 'الأقصر'], ['Aswan', 'أسوان'], ['Red Sea', 'البحر الأحمر'], ['New Valley', 'الوادي الجديد'],
+    ['Matrouh', 'مطروح'], ['North Sinai', 'شمال سيناء'], ['South Sinai', 'جنوب سيناء'],
+];
+
+function fillGovernorateSelects() {
+    // id of the dropdown -> label of its "everything" option (null = no such option)
+    const selects = { 'station-gov-filter': 'All 27 Governorates', 'f-gov': 'All', 'auth-gov': null, 'post-gov': null, 'buy-gov': null };
+    Object.entries(selects).forEach(([id, allLabel]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const keep = el.value;
+        el.innerHTML = (allLabel ? `<option value="All">${esc(allLabel)}</option>` : '') +
+            GOVERNORATES.map(([name, ar]) => `<option value="${esc(name)}">${esc(name)} (${esc(ar)})</option>`).join('');
+        if ([...el.options].some(o => o.value === keep)) el.value = keep;
+    });
+}
+
+// BUY & ESCROW MODAL LOGIC (pickup governorate -> station -> simulated payment)
+const egp = n => Number(n || 0).toLocaleString();
+let buyQuoteKey = '';
+
 function openBuyModal(itemId) {
     if (!currentUser) {
         showAuthNotice("Please sign in or create an account to buy with escrow.");
@@ -1613,18 +1644,52 @@ function openBuyModal(itemId) {
     currentSelectedListingForBuy = item;
     trackView(item.id, 'buy_intent');
     loadSimilar(item.id);
-    document.getElementById('buy-modal-title').innerText = item.title;
-    document.getElementById('buy-modal-seller').innerText = `Seller: ${item.seller} • Drop-off Station: ${esc(item.station)}`;
-    document.getElementById('buy-modal-price').innerText = `${item.price.toLocaleString()} EGP`;
+    document.getElementById('buy-modal-title').textContent = item.title;
+    document.getElementById('buy-modal-seller').textContent = `Seller: ${item.seller} • Item is in ${item.gov}`;
 
-    const escrowFee = Math.round(item.price * 0.03);
-    const shipFee = 120;
-    const total = item.price + shipFee + escrowFee;
-
-    document.getElementById('buy-modal-escrowfee').innerText = `${escrowFee.toLocaleString()} EGP`;
-    document.getElementById('buy-modal-total').innerText = `${total.toLocaleString()} EGP`;
-
+    const govSelect = document.getElementById('buy-gov');
+    const mine = currentUser.governorate;
+    govSelect.value = GOVERNORATES.some(([name]) => name === mine) ? mine : item.gov;   // default: the buyer's own governorate
+    renderBuyStations();
+    document.querySelector('input[name="buy-payment"][value="Card"]').checked = true;
+    const button = document.getElementById('buy-confirm-btn');
+    button.disabled = false;
+    button.querySelector('span').textContent = 'Pay & place order';
     document.getElementById('buy-modal').classList.remove('hidden');
+}
+
+function renderBuyStations() {
+    const gov = document.getElementById('buy-gov').value;
+    const select = document.getElementById('buy-modal-station-select');
+    const here = stationsData.filter(s => s.gov === gov && s.id);
+    select.innerHTML = here.length
+        ? here.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')
+        : '<option value="">No station here yet</option>';
+    refreshBuyQuote();
+}
+
+async function refreshBuyQuote() {
+    const item = currentSelectedListingForBuy;
+    const stationId = document.getElementById('buy-modal-station-select').value;
+    const set = (id, text) => { document.getElementById(id).textContent = text; };
+    if (!item || !stationId) {
+        ['buy-modal-price', 'buy-modal-shipfee', 'buy-modal-escrowfee', 'buy-modal-total'].forEach(id => set(id, '—'));
+        return;
+    }
+    const key = buyQuoteKey = `${item.id}:${stationId}`;
+    try {
+        const response = await fetch(`${API_BASE_URL}/orders/quote?listing_id=${item.id}&station_id=${encodeURIComponent(stationId)}`);
+        const data = await response.json().catch(() => ({}));
+        if (key !== buyQuoteKey) return;   // the buyer already picked another station
+        if (!response.ok) throw new Error(data.message || 'Could not price this order');
+        const q = data.quote;
+        set('buy-modal-price', `${egp(q.item_price)} EGP`);
+        set('buy-modal-shipfee', `${egp(q.shipping_fee)} EGP`);
+        set('buy-modal-escrowfee', `${egp(q.escrow_fee)} EGP`);
+        set('buy-modal-total', `${egp(q.total)} EGP`);
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
 }
 
 function closeBuyModal() {
@@ -1632,32 +1697,163 @@ function closeBuyModal() {
 }
 
 async function confirmEscrowPurchase() {
-    if (currentSelectedListingForBuy) trackView(currentSelectedListingForBuy.id, 'purchase');
-    const station = document.getElementById('buy-modal-station-select')?.value;
-    if (currentSelectedListingForBuy) {
-        try {
-            const response = await fetch(`${API_BASE_URL}/orders`, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json', ...authHeaders()},
-                body: JSON.stringify({
-                    listing_id: currentSelectedListingForBuy.id,
-                    payment_method: 'Escrow',
-                    pickup_station: station,
-                }),
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.message || 'Could not create order');
-            closeBuyModal();
-            recordRecommendationEvent(currentSelectedListingForBuy.id, activeListingId, 'purchase');
-            showToast(`Purchase request created! Order #${data.order.id} is pending.`, 'success');
-            return;
-        } catch (err) {
-            showToast(err.message || 'Could not create order.', 'error');
-            return;
-        }
+    const item = currentSelectedListingForBuy;
+    if (!item) return;
+    const stationId = document.getElementById('buy-modal-station-select').value;
+    if (!stationId) { showToast('Choose a pickup station first.', 'error'); return; }
+    const method = document.querySelector('input[name="buy-payment"]:checked')?.value || 'Card';
+    const button = document.getElementById('buy-confirm-btn');
+    button.disabled = true;
+    button.querySelector('span').textContent = `Processing ${method} payment...`;
+    await new Promise(resolve => setTimeout(resolve, 1200));   // the simulated payment gateway "thinking"
+    try {
+        const response = await fetch(`${API_BASE_URL}/orders`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', ...authHeaders()},
+            body: JSON.stringify({ listing_id: item.id, payment_method: method, station_id: stationId }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not create order');
+        trackView(item.id, 'purchase');
+        recordRecommendationEvent(item.id, activeListingId, 'purchase');
+        closeBuyModal();
+        showToast(`Payment successful (${data.order.payment_reference}). Order #${data.order.id} placed.`, 'success');
+        fetchListings();   // the item is sold now, so it leaves the marketplace
+        navigateTo('my-orders');
+    } catch (err) {
+        showToast(err.message || 'Could not create order.', 'error');
+        button.disabled = false;
+        button.querySelector('span').textContent = 'Pay & place order';
     }
-    closeBuyModal();
-    showToast(`Purchase request created! Track parcel at ${station}.`, 'success');
+}
+
+// MY ORDERS (buyer and seller) - one card per order with its progress and the buttons that fit its status
+const ORDER_STEPS = ['Placed', 'Confirmed', 'Shipped', 'At station', 'Completed'];
+const ORDER_STEP_AT = { Pending: 0, Confirmed: 1, Processing: 1, Shipped: 2, Delivered: 3, Completed: 4 };
+const ORDER_BADGE = {
+    Pending: 'bg-amber-100 text-amber-700', Confirmed: 'bg-sky-100 text-sky-700', Processing: 'bg-sky-100 text-sky-700',
+    Shipped: 'bg-indigo-100 text-indigo-700', Delivered: 'bg-teal-100 text-teal-700',
+    Completed: 'bg-green-100 text-green-700', Cancelled: 'bg-rose-100 text-rose-700',
+};
+const ORDER_BUTTONS = {
+    confirm: ['Confirm order', 'bg-sahl-600 text-white hover:bg-sahl-700'],
+    ship: ['I dropped it at the station', 'bg-sahl-600 text-white hover:bg-sahl-700'],
+    receive: ['I received it - release payment', 'bg-sahl-600 text-white hover:bg-sahl-700'],
+    cancel: ['Cancel order', 'border border-rose-200 text-rose-600 hover:bg-rose-50'],
+};
+let ordersTab = 'buying';
+let myOrdersData = { buying: [], selling: [] };
+
+function orderHint(o, buying) {
+    const station = o.pickup_station || 'the pickup station';
+    const hints = {
+        Pending: buying ? 'Waiting for the seller to confirm your order.' : 'New order! Confirm it to get started.',
+        Confirmed: buying ? 'The seller confirmed. Waiting for them to drop the parcel at a station.' : 'Drop the parcel at your nearest Sahl station, then press the button.',
+        Processing: 'The order is being prepared.',
+        Shipped: buying ? `On its way to ${station}.` : `On its way to the buyer's station (${station}).`,
+        Delivered: buying ? `Your parcel is waiting at ${station}. Inspect it, then release the payment.` : 'The parcel is at the buyer\'s station. You are paid when the buyer confirms.',
+        Completed: buying ? 'All done. The payment was released to the seller.' : `All done. ${egp(o.item_price)} EGP was released to you.`,
+        Cancelled: buying ? 'Cancelled. Your payment was refunded.' : 'Cancelled. The item is back on sale.',
+    };
+    return hints[o.order_status] || '';
+}
+
+function orderStepper(status) {
+    if (status === 'Cancelled') return '<p class="mt-4 text-xs font-bold text-rose-600"><i class="fa-solid fa-rotate-left"></i> Cancelled - refunded</p>';
+    const at = ORDER_STEP_AT[status] ?? 0;
+    return `<ol class="flex gap-1 mt-4">${ORDER_STEPS.map((label, i) => `
+        <li class="flex-1 text-center">
+            <div class="h-1.5 rounded-full ${i <= at ? 'bg-sahl-600' : 'bg-slate-200'}"></div>
+            <span class="block mt-1 text-[10px] ${i <= at ? 'font-bold text-sahl-700' : 'text-slate-400'}">${label}</span>
+        </li>`).join('')}</ol>`;
+}
+
+function renderMyOrders() {
+    const box = document.getElementById('my-orders-list');
+    if (!box) return;
+    ['buying', 'selling'].forEach(tab => {
+        const button = document.getElementById(`orders-tab-${tab}`);
+        if (!button) return;
+        const on = tab === ordersTab;
+        button.className = `px-4 py-2 rounded-full text-xs font-bold border transition-colors ${on ? 'bg-sahl-600 text-white border-sahl-600' : 'bg-white text-slate-600 border-slate-200 hover:border-sahl-600'}`;
+        button.textContent = `${tab === 'buying' ? "I'm buying" : "I'm selling"} (${myOrdersData[tab].length})`;
+    });
+    const buying = ordersTab === 'buying';
+    const list = myOrdersData[ordersTab];
+    if (!list.length) {
+        box.innerHTML = `<p class="text-center text-slate-500 py-12">${buying ? 'You have not bought anything yet.' : 'Nobody has bought your items yet.'}</p>`;
+        return;
+    }
+    box.innerHTML = list.map(o => `
+        <article class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+            <div class="flex items-start gap-4">
+                <img src="${esc(o.image || '')}" alt="" class="w-20 h-20 rounded-xl object-cover bg-slate-100 shrink-0" onerror="this.style.visibility='hidden'">
+                <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="font-bold text-slate-900 truncate">${esc(o.product_name)}</h3>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${ORDER_BADGE[o.order_status] || 'bg-slate-100 text-slate-600'}">${esc(o.order_status)}</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Order #${Number(o.id)} • ${esc(o.date)} • ${buying ? 'Seller' : 'Buyer'}: ${esc((buying ? o.seller_name || o.seller_email : o.buyer_name || o.buyer_email) || '—')}</p>
+                    <p class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-location-dot"></i> ${esc(o.pickup_station || '—')}${o.pickup_governorate ? ` (${esc(o.pickup_governorate)})` : ''}</p>
+                </div>
+                <div class="text-right shrink-0">
+                    <p class="text-sahl-700 font-extrabold">${egp(buying ? o.total_price : o.item_price)} EGP</p>
+                    <p class="text-[10px] text-slate-400">${buying ? esc(o.payment_method) : 'you receive'}</p>
+                </div>
+            </div>
+            ${orderStepper(o.order_status)}
+            <p class="text-xs text-slate-600 mt-3">${esc(orderHint(o, buying))}</p>
+            <p class="text-[11px] text-slate-400 mt-1">Item ${egp(o.item_price)} + shipping ${egp(o.shipping_fee)} + escrow fee ${egp(o.escrow_fee)}${o.payment_reference ? ` • Payment ${esc(o.payment_reference)}` : ''} • Escrow: ${esc(o.escrow_status)}</p>
+            <div class="flex flex-wrap gap-2 mt-4">
+                ${(o.actions || []).map(a => `<button onclick="orderAction(${Number(o.id)}, '${a}')" class="px-3.5 py-2 rounded-lg text-xs font-bold ${ORDER_BUTTONS[a][1]}">${ORDER_BUTTONS[a][0]}</button>`).join('')}
+                ${o.tracking_code ? `<button onclick="trackOrder('${esc(o.tracking_code)}')" class="px-3.5 py-2 rounded-lg text-xs font-bold border border-slate-200 text-slate-700 hover:border-sahl-600"><i class="fa-solid fa-truck-fast"></i> Track ${esc(o.tracking_code)}</button>` : ''}
+            </div>
+        </article>`).join('');
+}
+
+async function loadMyOrders() {
+    const box = document.getElementById('my-orders-list');
+    if (!box) return;
+    if (!authToken) {
+        box.innerHTML = '<p class="text-center text-slate-500 py-12">Sign in to see your orders.</p>';
+        return;
+    }
+    try {
+        const response = await fetch(`${API_BASE_URL}/orders`, { headers: authHeaders() });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not load orders');
+        myOrdersData = { buying: data.buying || [], selling: data.selling || [] };
+        renderMyOrders();
+    } catch (err) {
+        box.innerHTML = `<p class="text-center text-rose-600 py-12">${esc(err.message)}</p>`;
+    }
+}
+
+function setOrdersTab(tab) {
+    ordersTab = tab;
+    renderMyOrders();
+}
+
+async function orderAction(orderId, action) {
+    if (action === 'cancel' && !confirm('Cancel this order? The buyer is refunded and the item goes back on sale.')) return;
+    try {
+        const response = await fetch(`${API_BASE_URL}/orders/${orderId}/${action}`, { method: 'POST', headers: authHeaders() });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not update the order');
+        showToast(`Order #${orderId} is now ${data.status}.`, 'success');
+        if (action === 'cancel') fetchListings();   // the item is back on sale
+        await loadMyOrders();
+    } catch (err) {
+        showToast(err.message, 'error');
+        loadMyOrders();
+    }
+}
+
+function trackOrder(code) {
+    navigateTo('stations');
+    const input = document.getElementById('tracking-input');
+    if (input) input.value = code;
+    performTrackingSearch();
 }
 
 // TOAST NOTIFICATIONS

@@ -51,3 +51,18 @@ npx tailwindcss@3.4.17 -c Frontend/tailwind/tailwind.config.js -i Frontend/tailw
 ```
 
 Never commit `Backend/.env`: it holds your database password.
+
+## Orders and the demo
+
+An order moves through: **Pending → Confirmed → Shipped → Delivered → Completed** (or **Cancelled**, with a refund).
+Payment is simulated (Card, Mobile Wallet, Fawry, InstaPay): the money is held in escrow and released to the seller
+only when the buyer confirms they received the item. Every one of Egypt's 27 governorates has a pickup station.
+
+| What | Command (from `Backend/`) |
+|---|---|
+| Add the stations and order columns | `python scripts/init_db.py` |
+| Watch a whole order run, step by step | `python scripts/demo_order_flow.py` |
+| Remove the demo accounts and orders | `python scripts/demo_order_flow.py --cleanup` |
+
+In the website: buy an item (pick governorate, station, payment method) → **My Orders** → the seller confirms and ships →
+the admin sets **Delivered** in the dashboard (Orders) → the buyer releases the payment.

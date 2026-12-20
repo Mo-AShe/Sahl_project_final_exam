@@ -47,6 +47,7 @@
                     <button onclick="navigateTo('home')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1" id="nav-home">Home</button>
                     <button onclick="navigateTo('browse')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1" id="nav-browse">Browse Products</button>
                     <button onclick="navigateTo('my-products')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1" id="nav-my-products">My Products</button>
+                    <button onclick="navigateTo('my-orders')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1" id="nav-my-orders">My Orders</button>
                     <button onclick="navigateTo('subscriptions')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1" id="nav-subscriptions">Subscription</button>
                     <button onclick="navigateTo('favorites')" class="nav-btn text-slate-600 hover:text-sahl-600 transition-colors py-1 flex items-center gap-1.5" id="nav-favorites">
                         <i class="fa-regular fa-heart text-xs"></i>
@@ -91,6 +92,7 @@
             <button onclick="navigateTo('browse'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">Browse Products</button>
             <button id="mobile-nav-favorites" onclick="navigateTo('favorites'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">Favorites</button>
             <button id="mobile-nav-my-products" onclick="navigateTo('my-products'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">My Products</button>
+            <button id="mobile-nav-my-orders" onclick="navigateTo('my-orders'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">My Orders</button>
             <button id="mobile-nav-subscriptions" onclick="navigateTo('subscriptions'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">Subscription</button>
             <button onclick="navigateTo('stations'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">Stations & Tracking Explorer</button>
             <button id="mobile-nav-signin" onclick="navigateTo('auth'); toggleMobileMenu()" class="block w-full text-left py-2 px-3 text-slate-700 font-medium hover:bg-slate-100 rounded-lg">Sign In</button>
@@ -245,6 +247,18 @@
             <div id="my-products-grid" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-6"></div>
         </section>
 
+        <!-- VIEW: MY ORDERS -->
+        <section id="view-my-orders" class="spa-view hidden py-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="mb-6">
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900">My Orders</h1>
+                <p class="text-xs text-slate-500 mt-1">Follow what you bought and manage what you sold. Payments are simulated.</p>
+            </div>
+            <div class="flex gap-2 mb-5">
+                <button id="orders-tab-buying" onclick="setOrdersTab('buying')" class="px-4 py-2 rounded-full text-xs font-bold border transition-colors">I'm buying</button>
+                <button id="orders-tab-selling" onclick="setOrdersTab('selling')" class="px-4 py-2 rounded-full text-xs font-bold border transition-colors">I'm selling</button>
+            </div>
+            <div id="my-orders-list" class="space-y-4"></div>
+        </section>
         <!-- VIEW: SELLER SUBSCRIPTION -->
         <section id="view-subscriptions" class="spa-view hidden py-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="mb-8">
@@ -512,16 +526,34 @@
                 </div>
             </div>
 
-            <!-- Pick Up Station Selector -->
-            <div class="space-y-3 mb-6">
-                <label class="block text-xs font-bold text-slate-700">Select Your Pickup Sahl Station:</label>
-                <select id="buy-modal-station-select" class="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sahl-600 font-medium">
-                    <option value="Cairo - Nasr City">Cairo - Nasr City Station Hub</option>
-                    <option value="Giza - Dokki">Giza - Dokki Station</option>
-                    <option value="Alexandria - Smouha">Alexandria - Smouha Station</option>
-                    <option value="Faiyum - City Center">Faiyum - City Center Station</option>
-                    <option value="Luxor - Train Station Area">Luxor - Station Hub</option>
-                </select>
+            <!-- Pickup: governorate -> station, then the (simulated) payment method -->
+            <div class="space-y-3 mb-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Pickup governorate</label>
+                    <select id="buy-gov" onchange="renderBuyStations()" class="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sahl-600 font-medium"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Pickup Sahl station</label>
+                    <select id="buy-modal-station-select" onchange="refreshBuyQuote()" class="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sahl-600 font-medium"></select>
+                </div>
+            </div>
+
+            <div class="mb-6">
+                <p class="text-xs font-bold text-slate-700 mb-2">Payment method <span class="font-normal text-slate-400">(simulated - no real money is charged)</span></p>
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer hover:border-sahl-600">
+                        <input type="radio" name="buy-payment" value="Card" checked class="accent-teal-600"><i class="fa-regular fa-credit-card text-sahl-600"></i> Card
+                    </label>
+                    <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer hover:border-sahl-600">
+                        <input type="radio" name="buy-payment" value="Mobile Wallet" class="accent-teal-600"><i class="fa-solid fa-mobile-screen text-sahl-600"></i> Mobile Wallet
+                    </label>
+                    <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer hover:border-sahl-600">
+                        <input type="radio" name="buy-payment" value="Fawry" class="accent-teal-600"><i class="fa-solid fa-receipt text-sahl-600"></i> Fawry
+                    </label>
+                    <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer hover:border-sahl-600">
+                        <input type="radio" name="buy-payment" value="InstaPay" class="accent-teal-600"><i class="fa-solid fa-bolt text-sahl-600"></i> InstaPay
+                    </label>
+                </div>
             </div>
 
             <div id="buy-modal-similar-wrap" class="hidden mb-6">
@@ -530,9 +562,9 @@
             </div>
 
             <!-- Lock Escrow Button -->
-            <button onclick="confirmEscrowPurchase()" class="w-full bg-sahl-600 hover:bg-sahl-700 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2">
+            <button id="buy-confirm-btn" onclick="confirmEscrowPurchase()" class="w-full bg-sahl-600 hover:bg-sahl-700 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm flex items-center justify-center gap-2">
                 <i class="fa-solid fa-lock"></i>
-                <span>Confirm & Lock Funds in Escrow</span>
+                <span>Pay & place order</span>
             </button>
             <p class="text-[11px] text-slate-400 text-center mt-2">Funds are only released to seller AFTER you inspect parcel at the station.</p>
         </div>
@@ -679,6 +711,6 @@
     <div id="toast-container" class="fixed top-24 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-md space-y-2 pointer-events-none"></div>
 
     <!-- External Application Script -->
-    <script src="/js/app.js?v=20261213-browse-recs"></script>
+    <script src="/js/app.js?v=20261220-orders"></script>
 </body>
 </html>

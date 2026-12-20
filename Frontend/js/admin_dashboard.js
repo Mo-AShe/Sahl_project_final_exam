@@ -453,7 +453,7 @@ async function loadOrders() {
     content.innerHTML = `
         <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 grid md:grid-cols-2 gap-3">
             <input id="order-search" placeholder="Search order, buyer or product" oninput="refreshOrders()" class="text-sm border border-slate-200 rounded-lg px-3 py-2">
-            <select id="order-status" onchange="refreshOrders()" class="text-sm border border-slate-200 rounded-lg px-3 py-2"><option>All</option><option>Pending</option><option>Confirmed</option><option>Processing</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select>
+            <select id="order-status" onchange="refreshOrders()" class="text-sm border border-slate-200 rounded-lg px-3 py-2"><option>All</option><option>Pending</option><option>Confirmed</option><option>Shipped</option><option>Delivered</option><option>Completed</option><option>Cancelled</option></select>
         </div>
         <div id="orders-table"></div>
     `;
@@ -472,13 +472,15 @@ function renderOrders(orders) {
             <td class="px-4 py-3">${badge(order.payment_status, order.payment_status === 'Successful' || order.payment_status === 'Collected' ? 'green' : 'amber')}</td>
             <td class="px-4 py-3">
                 <select onchange="changeOrderStatus(${order.id},this.value)" class="text-xs border border-slate-200 rounded-lg px-2 py-1">
-                    ${['Pending','Confirmed','Processing','Shipped','Delivered','Cancelled'].map(status => `<option ${status === order.order_status ? 'selected' : ''}>${status}</option>`).join('')}
+                    ${['Pending','Confirmed','Shipped','Delivered','Completed','Cancelled'].map(status => `<option ${status === order.order_status ? 'selected' : ''}>${status}</option>`).join('')}
                 </select>
             </td>
+            <td class="px-4 py-3">${esc(order.pickup_station || '—')}</td>
+            <td class="px-4 py-3">${badge(order.escrow_status || 'Held', order.escrow_status === 'Released' ? 'green' : (order.escrow_status === 'Refunded' ? 'amber' : 'blue'))}</td>
             <td class="px-4 py-3">${esc(order.date)}</td>
         </tr>
-    `).join('') : `<tr><td colspan="9">${empty('No orders found')}</td></tr>`;
-    document.getElementById('orders-table').innerHTML = table(['Order','Buyer','Seller','Products','Total','Payment','Payment Status','Order Status','Date'], rows);
+    `).join('') : `<tr><td colspan="11">${empty('No orders found')}</td></tr>`;
+    document.getElementById('orders-table').innerHTML = table(['Order','Buyer','Seller','Products','Total','Payment','Payment Status','Order Status','Pickup','Escrow','Date'], rows);
 }
 
 async function refreshOrders() {
@@ -489,11 +491,15 @@ async function refreshOrders() {
 }
 
 async function changeOrderStatus(id, status) {
-    await adminRequest(`/api/admin/orders/${id}`, {
-        method:'PUT',
-        headers:adminHeaders({'Content-Type':'application/json'}),
-        body:JSON.stringify({order_status:status}),
-    });
+    try {
+        await adminRequest(`/api/admin/orders/${id}`, {
+            method:'PUT',
+            headers:adminHeaders({'Content-Type':'application/json'}),
+            body:JSON.stringify({order_status:status}),
+        });
+    } catch (e) {
+        alert(e.message || 'Could not change the status.');
+    }
     await refreshOrders();
 }
 
