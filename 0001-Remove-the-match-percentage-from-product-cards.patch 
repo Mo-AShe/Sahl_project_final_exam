@@ -1,0 +1,23 @@
+From 7102b123697ed758fa0ae200ffc8e8db0ed6c16b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 07:21:53 +0000
+Subject: [PATCH] Remove the match percentage from product cards
+
+---
+ Frontend/js/app.js | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/Frontend/js/app.js b/Frontend/js/app.js
+index 7905dd5..14eedb5 100644
+--- a/Frontend/js/app.js
++++ b/Frontend/js/app.js
+@@ -1410,7 +1410,6 @@ function createListingCardHTML(item) {
+                     </div>
+                     <h3 class="font-bold text-slate-900 text-sm line-clamp-2 leading-snug group-hover:text-sahl-600 transition-colors">${esc(item.title)}</h3>
+                     <p class="text-xs text-slate-500"><i class="fa-solid fa-store text-sahl-600 mr-1"></i>${esc(item.station)}</p>
+-                    ${item.match != null ? `<p class="text-[11px] font-bold text-sahl-700"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>${Number(item.match)}% match</p>` : ''}
+                 </div>
+             </div>
+             <div class="p-4 pt-0 border-t border-slate-100 mt-2 flex items-center justify-between">
+-- 
+2.43.0
