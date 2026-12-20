@@ -146,6 +146,28 @@ def main():
                 cur.execute(
                     """INSERT INTO stations (id, name, governorate, address, status, sort_order)
                        VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""", s)
+            # ALL_GOVERNORATE_STATIONS: every one of Egypt's 27 governorates needs a pickup station.
+            # Governorates that already have one are left alone.
+            cur.execute("""
+INSERT INTO stations (id, name, governorate, address, status, sort_order)
+SELECT 'STN-' || g.code || '-01',
+       g.name || ' Station - Sahl Partner Point',
+       g.name,
+       'Main square, ' || g.name,
+       'Active (Capacity: ' || (20 + (g.ord * 7) % 60) || '%)',
+       100 + g.ord
+FROM (VALUES
+  ('Cairo','CAI',1), ('Giza','GIZ',2), ('Alexandria','ALX',3), ('Qalyubia','QLY',4),
+  ('Port Said','PSD',5), ('Suez','SUZ',6), ('Dakahlia','DKH',7), ('Sharqia','SHR',8),
+  ('Gharbia','GHR',9), ('Monufia','MNF',10), ('Beheira','BHR',11), ('Kafr El Sheikh','KFS',12),
+  ('Damietta','DMT',13), ('Ismailia','ISM',14), ('Faiyum','FYM',15), ('Beni Suef','BNS',16),
+  ('Minya','MNY',17), ('Assiut','AST',18), ('Sohag','SOH',19), ('Qena','QNA',20),
+  ('Luxor','LUX',21), ('Aswan','ASW',22), ('Red Sea','RSS',23), ('New Valley','NVL',24),
+  ('Matrouh','MAT',25), ('North Sinai','NSN',26), ('South Sinai','SSN',27)
+) AS g(name, code, ord)
+WHERE NOT EXISTS (SELECT 1 FROM stations s WHERE lower(s.governorate) = lower(g.name))
+ON CONFLICT (id) DO NOTHING;
+""")
             for code, item, status, origin, dest, eta, history in PARCELS:
                 cur.execute(
                     """INSERT INTO parcels (barcode, item, status, origin, destination, estimated_delivery)

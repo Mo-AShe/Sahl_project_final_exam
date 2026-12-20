@@ -8,6 +8,7 @@ from werkzeug.security import check_password_hash
 
 from database import execute, fetch_all, fetch_one
 from utils import error, get_json_dict
+import order_flow
 import recommender
 
 admin_bp = Blueprint("admin", __name__)
@@ -451,7 +452,7 @@ def update_admin_product(listing_id):
     data = get_json_dict()
     status = str(data.get("status") or "").strip()
     reason = str(data.get("reason") or "").strip()
-    if status not in {"Active", "Pending", "Rejected", "Inactive", "Removed"}:
+    if status not in {"Active", "Pending", "Rejected", "Inactive", "Removed", "Sold"}:
         return error("Invalid product status.")
     execute(
         "UPDATE listings SET status=%s,rejection_reason=%s WHERE id=%s",
@@ -468,7 +469,7 @@ def admin_orders():
     status = str(request.args.get("status") or "All")
     rows = fetch_all(
         """SELECT o.id,o.buyer_email,o.seller_email,o.product_name,o.total_price,
-                  o.payment_method,o.payment_status,o.order_status,o.pickup_station,
+                  o.payment_method,o.payment_status,o.order_status,o.pickup_station,o.escrow_status,o.tracking_code,
                   to_char(o.created_at,'YYYY-MM-DD HH24:MI') AS date,
                   ub.name AS buyer_name, us.name AS seller_name
            FROM orders o
@@ -493,9 +494,10 @@ def admin_order(order_id):
         order_status = str(data.get("order_status") or "").strip()
         payment_status = str(data.get("payment_status") or "").strip()
         if order_status:
-            if order_status not in {"Pending","Confirmed","Processing","Shipped","Delivered","Cancelled"}:
-                return error("Invalid order status.")
-            execute("UPDATE orders SET order_status=%s WHERE id=%s", (order_status, order_id))
+            try:
+                order_flow.admin_set_status(order_id, order_status)
+            except order_flow.OrderError as e:
+                return error(e.message, e.status)
         if payment_status:
             if payment_status not in {"Pending","Successful","Failed","Collected"}:
                 return error("Invalid payment status.")

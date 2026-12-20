@@ -216,3 +216,15 @@ CREATE TABLE IF NOT EXISTS favorites (
     PRIMARY KEY (visitor_id, listing_id)
 );
 CREATE INDEX IF NOT EXISTS idx_favorites_visitor ON favorites (visitor_id);
+
+-- ===== ORDER LIFECYCLE + 27 GOVERNORATES (added by apply_order_lifecycle.py) =====
+-- What an order needs beyond the basics: fees, escrow state, tracking code, payment reference.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS item_price DOUBLE PRECISION;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS escrow_fee DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS escrow_status TEXT NOT NULL DEFAULT 'Held';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_governorate TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_tracking ON orders(tracking_code) WHERE tracking_code IS NOT NULL;

@@ -7,6 +7,7 @@ from flask_cors import CORS
 from config import DATABASE_URL
 from routes.auth_routes import auth_bp
 from routes.escrow_routes import escrow_bp
+from routes.orders_routes import orders_bp
 from routes.favorites_routes import favorites_bp
 from routes.listings_routes import listings_bp
 from routes.recommendations_routes import recommendations_bp
@@ -29,6 +30,7 @@ for blueprint in (
     listings_bp,
     stations_bp,
     escrow_bp,
+    orders_bp,
     recommendations_bp,
     favorites_bp,
     category_bp,
